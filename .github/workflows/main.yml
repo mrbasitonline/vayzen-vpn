@@ -1,0 +1,66 @@
+name: Build VAYZEN VPN (Android & iOS)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build VAYZEN Android APK
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: vayzen_vpn
+
+    steps:
+      - name: Checkout VAYZEN repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate fresh Android & iOS native scaffolding
+        run: |
+          if [ ! -d "android" ] || [ ! -d "ios" ]; then
+            flutter create --org com.vayzen --project-name vayzen_vpn --platforms android,ios /tmp/vayzen_scaffold
+            [ ! -d "android" ] && cp -r /tmp/vayzen_scaffold/android ./android
+            [ ! -d "ios" ] && cp -r /tmp/vayzen_scaffold/ios ./ios
+          fi
+
+      - name: Configure VAYZEN native settings & icon PNG
+        run: python3 scripts/configure_native.py
+
+      - name: Install Flutter packages
+        run: flutter pub get
+
+      - name: Generate Android & iOS launcher icons from VAYZEN logo
+        run: dart run flutter_launcher_icons
+
+      - name: Static analysis & unit tests
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build Android Release APK
+        run: flutter build apk --release
+
+      - name: Prepare downloadable APK
+        run: cp build/app/outputs/flutter-apk/app-release.apk VAYZEN-v1.0.0-Android.apk
+
+      - name: Upload VAYZEN Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VAYZEN-Android-APK
+          path: vayzen_vpn/VAYZEN-v1.0.0-Android.apk
+          retention-days: 30
