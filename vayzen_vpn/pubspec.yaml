@@ -1,0 +1,29 @@
+name: vayzen_vpn
+description: VAYZEN - Fast, Secure Worldwide Free VPN for Android and iOS (Subscription-Ready).
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  openvpn_flutter: ^2.0.2
+  http: ^1.2.2
+  shared_preferences: ^2.3.2
+  provider: ^6.1.2
+  permission_handler: ^11.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.4
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/vayzen_logo.jpg
+    - assets/icon/vayzen_logo.jpg
