@@ -269,22 +269,18 @@ def configure_windows_native() -> None:
         rc_file.write_text(text, encoding="utf-8")
         print("[VAYZEN] Configured windows/runner/Runner.rc.")
 
-    # 4. Require UAC Administrator elevation so Wintun can create VPN adapter & routes
-    manifest = win_dir / "runner" / "runner.exe.manifest"
-    if manifest.exists():
-        text = manifest.read_text(encoding="utf-8")
-        if "requireAdministrator" not in text:
-            trust_block = """  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
-    <security>
-      <requestedPrivileges>
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
-      </requestedPrivileges>
-    </security>
-  </trustInfo>
-</assembly>"""
-            text = text.replace("</assembly>", trust_block, 1)
-            manifest.write_text(text, encoding="utf-8")
-            print("[VAYZEN] Configured UAC requireAdministrator in runner.exe.manifest.")
+    # 4. Require UAC Administrator elevation cleanly via MSVC linker flag
+    #    (avoids mt.exe LNK1327 duplicate <trustInfo> conflict in runner.exe.manifest)
+    runner_cmake = win_dir / "runner" / "CMakeLists.txt"
+    if runner_cmake.exists():
+        text = runner_cmake.read_text(encoding="utf-8")
+        if "MANIFESTUAC" not in text:
+            text += (
+                '\ntarget_link_options(${BINARY_NAME} PRIVATE '
+                '"/MANIFESTUAC:level=\'requireAdministrator\' uiAccess=\'false\'")\n'
+            )
+            runner_cmake.write_text(text, encoding="utf-8")
+            print("[VAYZEN] Configured UAC requireAdministrator via linker flag in windows/runner/CMakeLists.txt.")
 
     # 5. Ensure multi-size .ico exists as fallback before flutter_launcher_icons runs
     ico_path = win_dir / "runner" / "resources" / "app_icon.ico"
