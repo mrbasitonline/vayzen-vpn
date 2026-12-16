@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -8,18 +10,20 @@ import 'theme/vayzen_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-      systemNavigationBarColor: VayzenTheme.bgDeep,
-      systemNavigationBarIconBrightness: Brightness.light,
-    ),
-  );
+  if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        systemNavigationBarColor: VayzenTheme.bgDeep,
+        systemNavigationBarIconBrightness: Brightness.light,
+      ),
+    );
+  }
   runApp(const VayzenApp());
 }
 
@@ -31,7 +35,7 @@ class VayzenApp extends StatelessWidget {
     return ChangeNotifierProvider<VpnProvider>(
       create: (_) => VpnProvider(),
       child: MaterialApp(
-        title: 'VAYZEN',
+        title: 'VAYZEN VPN',
         debugShowCheckedModeBanner: false,
         theme: VayzenTheme.darkTheme,
         home: const SplashScreen(),

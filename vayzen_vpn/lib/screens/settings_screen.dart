@@ -169,7 +169,7 @@ class SettingsScreen extends StatelessWidget {
                             ),
                             SizedBox(height: 4),
                             Text(
-                              'OpenVPN 2.7 • OpenSSL 3.5 • AES-256 Tunnel\nAndroid & iOS Cross-Platform Edition',
+                              'OpenVPN • Wintun • AES-256 Tunnel\nAndroid • iOS • Windows Desktop Edition',
                               style: TextStyle(
                                 fontSize: 12,
                                 height: 1.4,

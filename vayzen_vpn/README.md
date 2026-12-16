@@ -1,13 +1,9 @@
-# VAYZEN VPN (Android & iOS)
+# VAYZEN VPN (Android, iOS & Windows Laptop Software)
 
-**VAYZEN** is a cross-platform Flutter VPN application featuring a dark cyber/shield UI, real OpenVPN 2.7 tunneling (`openvpn_flutter`), live worldwide free servers (VPNGate), real-time public IP verification, custom `.ovpn` server import, and a future-ready monthly subscription architecture.
+**VAYZEN** is a cross-platform VPN suite with a dark cyber/shield UI, real worldwide IP switching, live speed & IP verification, custom `.ovpn` server support, and future-ready monthly subscriptions:
 
-## Features
-- **Real IP Change:** Routes full device traffic through OpenVPN 2.7 with DNS leak protection (`1.1.1.1` / `8.8.8.8`) and live public IP verification on the home dashboard.
-- **Worldwide Free Locations:** Automatically fetches, ranks, and caches live worldwide servers by speed and ping, with instant country search and favorites.
-- **Hybrid Custom/VIP Ready:** Import your own `.ovpn` profiles (e.g., private VPS or future VIP servers) right from Settings.
-- **Future Monthly Subscription Ready:** Currently runs in **100% Free Launch Mode**. Toggle `SubscriptionService.subscriptionsEnabled = true` in `lib/services/subscription_service.dart` and connect RevenueCat or Google Play / App Store billing whenever ready.
-- **Zero Local Install Build:** Includes a ready-to-run GitHub Actions workflow (`.github/workflows/build.yml`) that builds your signed/installable Android APK with the VAYZEN logo automatically in the cloud.
+- **Android APK (`VAYZEN-v1.0.0-Android.apk`):** Native OpenVPN 2.7 engine (`openvpn_flutter`), custom launcher icon, full traffic tunnel.
+- **Windows Laptop Installer (`VAYZEN-VPN-Setup-1.0.0.exe`):** Proper Inno Setup installer with VAYZEN `.ico` branding, Desktop & Start Menu launcher, responsive 2-column desktop UI, UAC elevation, and bundled OpenVPN 2.6 + Wintun driver.
+- **iOS Ready:** Configured for Apple `NEPacketTunnelProvider` (see `ios_extension/IOS_SETUP_NOTES.md`).
 
-## How to Build Your APK (Without Installing Anything)
-See [`HOW_TO_BUILD_APK.md`](HOW_TO_BUILD_APK.md) for simple step-by-step instructions.
+All builds run automatically in **GitHub Actions** without installing SDKs on your laptop.

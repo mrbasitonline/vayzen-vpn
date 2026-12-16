@@ -1,15 +1,15 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:flutter/foundation.dart';
-import 'package:openvpn_flutter/openvpn_flutter.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../models/ip_info.dart';
 import '../models/vpn_server.dart';
+import '../models/vpn_state.dart';
 import '../services/ip_service.dart';
 import '../services/ovpn_normalizer.dart';
 import '../services/storage_service.dart';
 import '../services/subscription_service.dart';
+import '../services/vpn_engine_adapter.dart';
+import '../services/vpn_engine_factory.dart';
 import '../services/vpngate_service.dart';
 
 class VpnProvider extends ChangeNotifier {
@@ -18,13 +18,12 @@ class VpnProvider extends ChangeNotifier {
   final StorageService _storageService = StorageService();
   final SubscriptionService subscriptionService = SubscriptionService();
 
-  late final OpenVPN _engine;
-  StreamSubscription<VpnLog>? _logSubscription;
+  late final VpnEngineAdapter _engine;
   Timer? _durationTimer;
   DateTime? _connectedAt;
 
-  VPNStage _stage = VPNStage.disconnected;
-  VpnStatus _vpnStatus = VpnStatus.empty();
+  VayzenStage _stage = VayzenStage.disconnected;
+  VayzenTrafficStatus _vpnStatus = VayzenTrafficStatus.empty;
   IpInfo _ipInfo = IpInfo.unknown();
 
   List<VpnServer> _publicServers = [];
@@ -42,28 +41,25 @@ class VpnProvider extends ChangeNotifier {
   final List<String> _logs = [];
 
   VpnProvider() {
-    _engine = OpenVPN(
-      onVpnStatusChanged: _handleStatusChanged,
-      onVpnStageChanged: _handleStageChanged,
+    _engine = createPlatformVpnEngine(
+      onStatusChanged: _handleStatusChanged,
+      onStageChanged: _handleStageChanged,
+      onLog: _appendLog,
     );
   }
 
   // Getters
-  VPNStage get stage => _stage;
-  VpnStatus get vpnStatus => _vpnStatus;
+  VayzenStage get stage => _stage;
+  VayzenTrafficStatus get vpnStatus => _vpnStatus;
   IpInfo get ipInfo => _ipInfo;
-  bool get isConnected => _stage == VPNStage.connected;
+  bool get isConnected => _stage == VayzenStage.connected;
   bool get isConnecting =>
-      _stage != VPNStage.disconnected &&
-      _stage != VPNStage.connected &&
-      _stage != VPNStage.error &&
-      _stage != VPNStage.denied &&
-      _stage != VPNStage.auth_failed;
-  bool get isDisconnected =>
-      _stage == VPNStage.disconnected ||
-      _stage == VPNStage.error ||
-      _stage == VPNStage.denied ||
-      _stage == VPNStage.auth_failed;
+      _stage == VayzenStage.connecting ||
+      _stage == VayzenStage.authenticating ||
+      _stage == VayzenStage.assigningIp ||
+      _stage == VayzenStage.reconnecting ||
+      _stage == VayzenStage.disconnecting;
+  bool get isDisconnected => !isConnected && !isConnecting;
 
   bool get isLoadingServers => _isLoadingServers;
   bool get isRefreshingIp => _isRefreshingIp;
@@ -77,43 +73,35 @@ class VpnProvider extends ChangeNotifier {
   List<VpnServer> get allServers => [..._customServers, ..._publicServers];
   List<VpnServer> get customServers => List.unmodifiable(_customServers);
 
-  int get countryCount =>
-      allServers.map((s) => s.countryShort).where((c) => c.isNotEmpty).toSet().length;
+  int get countryCount => allServers
+      .map((s) => s.countryShort)
+      .where((c) => c.isNotEmpty)
+      .toSet()
+      .length;
 
   String get stageLabel {
     switch (_stage) {
-      case VPNStage.connected:
+      case VayzenStage.connected:
         return 'PROTECTED';
-      case VPNStage.connecting:
-      case VPNStage.prepare:
-      case VPNStage.vpn_generate_config:
-      case VPNStage.get_config:
-      case VPNStage.resolve:
-      case VPNStage.tcp_connect:
-      case VPNStage.udp_connect:
-      case VPNStage.wait_connection:
+      case VayzenStage.connecting:
         return 'CONNECTING...';
-      case VPNStage.authenticating:
-      case VPNStage.authentication:
-      case VPNStage.auth_pending:
+      case VayzenStage.authenticating:
         return 'AUTHENTICATING...';
-      case VPNStage.assign_ip:
-      case VPNStage.add_routes:
+      case VayzenStage.assigningIp:
         return 'ASSIGNING NEW IP...';
-      case VPNStage.reconnect:
+      case VayzenStage.reconnecting:
         return 'RECONNECTING...';
-      case VPNStage.disconnecting:
-      case VPNStage.exiting:
+      case VayzenStage.disconnecting:
         return 'DISCONNECTING...';
-      case VPNStage.denied:
+      case VayzenStage.denied:
         return 'PERMISSION DENIED';
-      case VPNStage.auth_failed:
+      case VayzenStage.authFailed:
         return 'AUTH FAILED';
-      case VPNStage.no_network:
+      case VayzenStage.noNetwork:
         return 'NO INTERNET';
-      case VPNStage.error:
+      case VayzenStage.error:
         return 'CONNECTION ERROR';
-      default:
+      case VayzenStage.disconnected:
         return 'NOT PROTECTED';
     }
   }
@@ -121,7 +109,7 @@ class VpnProvider extends ChangeNotifier {
   String get formattedDuration {
     if (!isConnected) return '00:00:00';
     final raw = _vpnStatus.duration;
-    if (raw != null && raw.isNotEmpty && raw != '00:00:00') {
+    if (raw.isNotEmpty && raw != '00:00:00') {
       return raw;
     }
     final h = _sessionDuration.inHours.toString().padLeft(2, '0');
@@ -131,21 +119,18 @@ class VpnProvider extends ChangeNotifier {
   }
 
   String get downloadSpeedLabel =>
-      isConnected ? _formatSpeed(_vpnStatus.speedIn ?? 0) : '0 KB/s';
+      isConnected ? _formatSpeed(_vpnStatus.speedIn) : '0 KB/s';
 
   String get uploadSpeedLabel =>
-      isConnected ? _formatSpeed(_vpnStatus.speedOut ?? 0) : '0 KB/s';
+      isConnected ? _formatSpeed(_vpnStatus.speedOut) : '0 KB/s';
 
-  String get totalDownloadLabel =>
-      _formatBytes(int.tryParse(_vpnStatus.byteIn ?? '0') ?? 0);
+  String get totalDownloadLabel => _formatBytes(_vpnStatus.byteIn);
 
-  String get totalUploadLabel =>
-      _formatBytes(int.tryParse(_vpnStatus.byteOut ?? '0') ?? 0);
+  String get totalUploadLabel => _formatBytes(_vpnStatus.byteOut);
 
   Future<void> init() async {
     await subscriptionService.initialize();
 
-    // Load cached data immediately for instant UI responsiveness.
     _customServers = await _storageService.loadCustomServers();
     _publicServers = await _storageService.loadCachedServers();
     _favoriteIds = await _storageService.loadFavoriteIds();
@@ -162,7 +147,6 @@ class VpnProvider extends ChangeNotifier {
 
     await _initializeEngine();
 
-    // Fetch live worldwide servers & current IP in parallel.
     unawaited(refreshIp());
     unawaited(refreshServers(silent: _publicServers.isNotEmpty));
   }
@@ -170,53 +154,43 @@ class VpnProvider extends ChangeNotifier {
   Future<void> _initializeEngine() async {
     if (_engineReady) return;
     try {
-      await _engine.initialize(
-        groupIdentifier: 'group.com.vayzen.vpn',
-        providerBundleIdentifier: 'com.vayzen.vpn.VPNExtension',
-        localizedDescription: 'VAYZEN VPN',
-      );
-      _logSubscription?.cancel();
-      _logSubscription = _engine.logStream.listen((log) {
-        _appendLog(log.toString());
-      });
+      await _engine.initialize();
       _engineReady = true;
-      _appendLog('VAYZEN OpenVPN 2.7 engine initialized.');
     } catch (e) {
       _appendLog('Engine init error: $e');
     }
   }
 
-  void _handleStatusChanged(VpnStatus? status) {
-    if (status == null) return;
+  void _handleStatusChanged(VayzenTrafficStatus status) {
     _vpnStatus = status;
     notifyListeners();
   }
 
-  void _handleStageChanged(VPNStage newStage, String rawStage) {
-    final wasConnected = _stage == VPNStage.connected;
+  void _handleStageChanged(VayzenStage newStage, String rawStage) {
+    final wasConnected = _stage == VayzenStage.connected;
     _stage = newStage;
     _appendLog('Stage: ${newStage.name} ($rawStage)');
 
-    if (newStage == VPNStage.connected) {
+    if (newStage == VayzenStage.connected) {
       _errorMessage = null;
       _startDurationTimer();
-      // Delay briefly so tunnel routes settle before verifying new public IP.
       Future.delayed(const Duration(seconds: 2), () {
-        if (_stage == VPNStage.connected) {
+        if (_stage == VayzenStage.connected) {
           refreshIp();
         }
       });
-    } else if (newStage == VPNStage.disconnected) {
+    } else if (newStage == VayzenStage.disconnected) {
       _stopDurationTimer();
-      _vpnStatus = VpnStatus.empty();
+      _vpnStatus = VayzenTrafficStatus.empty;
       if (wasConnected) {
         Future.delayed(const Duration(milliseconds: 1500), () {
-          if (_stage == VPNStage.disconnected) {
+          if (_stage == VayzenStage.disconnected) {
             refreshIp();
           }
         });
       }
-    } else if (newStage == VPNStage.error || newStage == VPNStage.auth_failed) {
+    } else if (newStage == VayzenStage.error ||
+        newStage == VayzenStage.authFailed) {
       _stopDurationTimer();
       _engine.lastError().then((err) {
         if (err != null && err.isNotEmpty) {
@@ -225,9 +199,14 @@ class VpnProvider extends ChangeNotifier {
           notifyListeners();
         }
       });
-    } else if (newStage == VPNStage.denied) {
+    } else if (newStage == VayzenStage.denied) {
       _stopDurationTimer();
-      _errorMessage = 'VPN permission was denied. Please allow VAYZEN to create a secure tunnel.';
+      _engine.lastError().then((err) {
+        _errorMessage = (err != null && err.isNotEmpty)
+            ? err
+            : 'VPN permission was denied. Please allow VAYZEN to create a secure tunnel.';
+        notifyListeners();
+      });
     }
 
     notifyListeners();
@@ -272,10 +251,12 @@ class VpnProvider extends ChangeNotifier {
           _selectedServer = match.first;
         }
       }
-      _appendLog('Loaded ${fetched.length} worldwide nodes across $countryCount countries.');
+      _appendLog(
+        'Loaded ${fetched.length} worldwide nodes across $countryCount countries.',
+      );
     } catch (e) {
       if (_publicServers.isEmpty) {
-        _errorMessage = 'Could not load worldwide servers. Pull to refresh.';
+        _errorMessage = 'Could not load worldwide servers. Click Refresh.';
       }
       _appendLog('Server refresh failed: $e');
     } finally {
@@ -336,14 +317,6 @@ class VpnProvider extends ChangeNotifier {
         await _initializeEngine();
       }
 
-      // Android 13+ requires notification permission for foreground VPN status.
-      if (!kIsWeb && Platform.isAndroid) {
-        final notifStatus = await Permission.notification.status;
-        if (notifStatus.isDenied) {
-          await Permission.notification.request();
-        }
-      }
-
       if (allServers.isEmpty) {
         await refreshServers();
       }
@@ -355,7 +328,8 @@ class VpnProvider extends ChangeNotifier {
       }
 
       if (target == null) {
-        _errorMessage = 'No worldwide servers available yet. Tap Refresh Servers.';
+        _errorMessage =
+            'No worldwide servers available yet. Tap Refresh Servers.';
         return;
       }
 
@@ -369,12 +343,10 @@ class VpnProvider extends ChangeNotifier {
       _appendLog('Connecting to ${target.countryLong} (${target.ip})...');
 
       await _engine.connect(
-        normalizedOvpn,
-        'VAYZEN - ${target.countryLong}',
-        username: target.username.isEmpty ? null : target.username,
-        password: target.password.isEmpty ? null : target.password,
-        bypassPackages: const [],
-        certIsRequired: false,
+        config: normalizedOvpn,
+        name: 'VAYZEN - ${target.countryLong}',
+        username: target.username,
+        password: target.password,
       );
     } catch (e) {
       _errorMessage = 'Failed to start VPN: $e';
@@ -434,7 +406,8 @@ class VpnProvider extends ChangeNotifier {
     String password = '',
   }) async {
     final trimmedConfig = ovpnConfig.trim();
-    if (!trimmedConfig.contains('remote ') && !trimmedConfig.contains('client')) {
+    if (!trimmedConfig.contains('remote ') &&
+        !trimmedConfig.contains('client')) {
       return 'Invalid .ovpn config. Must contain OpenVPN client/remote directives.';
     }
 
@@ -449,7 +422,9 @@ class VpnProvider extends ChangeNotifier {
       ping: 0,
       speed: 0,
       countryLong: name.trim().isEmpty ? 'Custom Server' : name.trim(),
-      countryShort: countryCode.trim().isEmpty ? 'XX' : countryCode.trim().toUpperCase(),
+      countryShort: countryCode.trim().isEmpty
+          ? 'XX'
+          : countryCode.trim().toUpperCase(),
       numVpnSessions: 1,
       uptime: 0,
       openVpnConfigBase64: '',
@@ -517,7 +492,7 @@ class VpnProvider extends ChangeNotifier {
   @override
   void dispose() {
     _durationTimer?.cancel();
-    _logSubscription?.cancel();
+    _engine.dispose();
     super.dispose();
   }
 }
