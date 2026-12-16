@@ -1,4 +1,4 @@
-name: Build VAYZEN VPN (Android & iOS)
+name: Build VAYZEN VPN (Android, Windows & iOS)
 
 on:
   push:
@@ -9,7 +9,6 @@ jobs:
   build-android-apk:
     name: Build VAYZEN Android APK
     runs-on: ubuntu-latest
-
     defaults:
       run:
         working-directory: vayzen_vpn
@@ -38,13 +37,13 @@ jobs:
             [ ! -d "ios" ] && cp -r /tmp/vayzen_scaffold/ios ./ios
           fi
 
-      - name: Configure VAYZEN native settings & icon PNG
-        run: python3 scripts/configure_native.py
+      - name: Configure VAYZEN Android settings & icon PNG
+        run: python3 scripts/configure_native.py --target android
 
       - name: Install Flutter packages
         run: flutter pub get
 
-      - name: Generate Android & iOS launcher icons from VAYZEN logo
+      - name: Generate Android & iOS launcher icons
         run: dart run flutter_launcher_icons
 
       - name: Static analysis & unit tests
@@ -63,4 +62,72 @@ jobs:
         with:
           name: VAYZEN-Android-APK
           path: vayzen_vpn/VAYZEN-v1.0.0-Android.apk
+          retention-days: 30
+
+  build-windows-installer:
+    name: Build VAYZEN Windows Laptop Installer (.exe)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: vayzen_vpn
+        shell: pwsh
+
+    steps:
+      - name: Checkout VAYZEN repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter (Stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Generate fresh Windows native scaffolding
+        run: |
+          if (-not (Test-Path "windows")) {
+            flutter create --org com.vayzen --project-name vayzen_vpn --platforms windows "$env:TEMP\vayzen_scaffold"
+            Copy-Item -Recurse -Force "$env:TEMP\vayzen_scaffold\windows" ".\windows"
+          }
+
+      - name: Configure VAYZEN Windows branding, UAC manifest & icon
+        run: python scripts/configure_native.py --target windows
+
+      - name: Install Flutter packages
+        run: flutter pub get
+
+      - name: Generate Windows launcher icon (.ico)
+        run: dart run flutter_launcher_icons
+
+      - name: Static analysis & unit tests
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
+
+      - name: Build Windows Desktop Release (VAYZEN.exe)
+        run: flutter build windows --release
+
+      - name: Bundle OpenVPN 2.6 + Wintun driver into VAYZEN release
+        run: |
+          choco install openvpn -y
+          $outDir = "build\windows\x64\runner\Release\openvpn"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          Copy-Item "C:\Program Files\OpenVPN\bin\openvpn.exe" $outDir -Force
+          Copy-Item "C:\Program Files\OpenVPN\bin\*.dll" $outDir -Force
+          if (-not (Test-Path "$outDir\wintun.dll")) {
+            Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile "$env:TEMP\wintun.zip"
+            Expand-Archive -Path "$env:TEMP\wintun.zip" -DestinationPath "$env:TEMP\wintun" -Force
+            Copy-Item "$env:TEMP\wintun\wintun\bin\amd64\wintun.dll" "$outDir\wintun.dll" -Force
+          }
+          Get-ChildItem $outDir
+
+      - name: Build proper Windows Installer (Inno Setup)
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" "windows_installer\vayzen_setup.iss"
+          Get-ChildItem "dist"
+
+      - name: Upload VAYZEN Windows Installer (.exe)
+        uses: actions/upload-artifact@v4
+        with:
+          name: VAYZEN-Windows-Installer
+          path: vayzen_vpn/dist/VAYZEN-VPN-Setup-1.0.0.exe
           retention-days: 30
