@@ -108,7 +108,10 @@ jobs:
 
       - name: Bundle OpenVPN 2.6 + Wintun driver into VAYZEN release
         run: |
-          choco install openvpn -y
+          $verLine = choco search openvpn --exact --all --limit-output | Where-Object { $_ -like "openvpn|2.6.*" } | Select-Object -First 1
+          $ver = if ($verLine) { $verLine.Split('|')[1].Trim() } else { "2.6.14.0" }
+          Write-Host "Installing OpenVPN 2.6.x with Wintun support: $ver"
+          choco install openvpn --version=$ver -y
           $outDir = "build\windows\x64\runner\Release\openvpn"
           New-Item -ItemType Directory -Force -Path $outDir | Out-Null
           Copy-Item "C:\Program Files\OpenVPN\bin\openvpn.exe" $outDir -Force
@@ -119,9 +122,6 @@ jobs:
             Copy-Item "$env:TEMP\wintun\wintun\bin\amd64\wintun.dll" "$outDir\wintun.dll" -Force
           }
           Get-ChildItem $outDir
-
-      - name: Build proper Windows Installer (Inno Setup)
-        run: |
           & "C:\Program Files (x86)\Inno Setup 6\iscc.exe" "windows_installer\vayzen_setup.iss"
           Get-ChildItem "dist"
 
