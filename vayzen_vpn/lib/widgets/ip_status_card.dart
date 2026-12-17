@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/ip_info.dart';
 import '../theme/vayzen_theme.dart';
+import 'country_badge.dart';
 
 class IpStatusCard extends StatelessWidget {
   final IpInfo ipInfo;
@@ -34,19 +35,10 @@ class IpStatusCard extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: VayzenTheme.bgElevated,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: VayzenTheme.borderSubtle),
-            ),
-            child: Text(
-              ipInfo.flagEmoji,
-              style: const TextStyle(fontSize: 22),
-            ),
+          CountryBadge(
+            countryCode: ipInfo.countryCode,
+            flagEmoji: ipInfo.flagEmoji,
+            size: 44,
           ),
           const SizedBox(width: 12),
           Expanded(

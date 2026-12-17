@@ -13,6 +13,9 @@ import '../services/vpn_engine_factory.dart';
 import '../services/vpngate_service.dart';
 
 class VpnProvider extends ChangeNotifier {
+  static const int _maxAutoFailoverAttempts = 5;
+  static const Duration _connectAttemptTimeout = Duration(seconds: 14);
+
   final VpnGateService _vpnGateService = VpnGateService();
   final IpService _ipService = IpService();
   final StorageService _storageService = StorageService();
@@ -20,6 +23,7 @@ class VpnProvider extends ChangeNotifier {
 
   late final VpnEngineAdapter _engine;
   Timer? _durationTimer;
+  Timer? _attemptTimeoutTimer;
   DateTime? _connectedAt;
 
   VayzenStage _stage = VayzenStage.disconnected;
@@ -29,6 +33,7 @@ class VpnProvider extends ChangeNotifier {
   List<VpnServer> _publicServers = [];
   List<VpnServer> _customServers = [];
   Set<String> _favoriteIds = {};
+  final Set<String> _failedServerIds = {};
   VpnServer? _selectedServer;
 
   bool _engineReady = false;
@@ -36,6 +41,10 @@ class VpnProvider extends ChangeNotifier {
   bool _isRefreshingIp = false;
   bool _autoFastest = true;
   bool _isBusy = false;
+  bool _allowFailover = false;
+  bool _userCancelled = false;
+  int _failoverAttempt = 0;
+  String? _preferredCountryCode;
   String? _errorMessage;
   Duration _sessionDuration = Duration.zero;
   final List<String> _logs = [];
@@ -80,6 +89,9 @@ class VpnProvider extends ChangeNotifier {
       .length;
 
   String get stageLabel {
+    if (isConnecting && _failoverAttempt > 1) {
+      return 'TRYING NODE $_failoverAttempt/$_maxAutoFailoverAttempts...';
+    }
     switch (_stage) {
       case VayzenStage.connected:
         return 'PROTECTED';
@@ -172,6 +184,9 @@ class VpnProvider extends ChangeNotifier {
     _appendLog('Stage: ${newStage.name} ($rawStage)');
 
     if (newStage == VayzenStage.connected) {
+      _cancelAttemptTimeout();
+      _allowFailover = false;
+      _failoverAttempt = 0;
       _errorMessage = null;
       _startDurationTimer();
       Future.delayed(const Duration(seconds: 2), () {
@@ -191,7 +206,12 @@ class VpnProvider extends ChangeNotifier {
       }
     } else if (newStage == VayzenStage.error ||
         newStage == VayzenStage.authFailed) {
+      _cancelAttemptTimeout();
       _stopDurationTimer();
+      if (_canAutoFailover()) {
+        unawaited(_tryNextFailoverNode('Node rejected connection'));
+        return;
+      }
       _engine.lastError().then((err) {
         if (err != null && err.isNotEmpty) {
           _errorMessage = err;
@@ -200,6 +220,8 @@ class VpnProvider extends ChangeNotifier {
         }
       });
     } else if (newStage == VayzenStage.denied) {
+      _cancelAttemptTimeout();
+      _allowFailover = false;
       _stopDurationTimer();
       _engine.lastError().then((err) {
         _errorMessage = (err != null && err.isNotEmpty)
@@ -210,6 +232,84 @@ class VpnProvider extends ChangeNotifier {
     }
 
     notifyListeners();
+  }
+
+  bool _canAutoFailover() {
+    return _allowFailover &&
+        !_userCancelled &&
+        _selectedServer != null &&
+        !_selectedServer!.isCustom &&
+        _failoverAttempt < _maxAutoFailoverAttempts;
+  }
+
+  Future<void> _tryNextFailoverNode(String reason) async {
+    final failed = _selectedServer;
+    if (failed != null) {
+      _failedServerIds.add(failed.id);
+    }
+
+    final next = _pickNextCandidate();
+    if (next == null) {
+      _allowFailover = false;
+      _failoverAttempt = 0;
+      _errorMessage =
+          '$reason. Refresh worldwide servers or try another country.';
+      notifyListeners();
+      return;
+    }
+
+    _failoverAttempt += 1;
+    _selectedServer = next;
+    _errorMessage = null;
+    _appendLog(
+      'Auto-failover ($_failoverAttempt/$_maxAutoFailoverAttempts): switching to ${next.countryLong} (${next.ip}) after $reason.',
+    );
+    notifyListeners();
+
+    await _engine.disconnect();
+    if (_userCancelled) return;
+    await Future.delayed(const Duration(milliseconds: 350));
+    if (_userCancelled) return;
+    await _startSingleAttempt(next);
+  }
+
+  VpnServer? _pickNextCandidate() {
+    final candidates = _publicServers
+        .where((s) => !_failedServerIds.contains(s.id))
+        .toList();
+    if (candidates.isEmpty) return null;
+
+    // First prefer another node in the same country the user chose.
+    if (_preferredCountryCode != null && _preferredCountryCode!.isNotEmpty) {
+      final sameCountry = candidates
+          .where((s) => s.countryShort == _preferredCountryCode)
+          .toList();
+      if (sameCountry.isNotEmpty) {
+        return sameCountry.first;
+      }
+    }
+    return candidates.first;
+  }
+
+  void _startAttemptTimeout(VpnServer target) {
+    _cancelAttemptTimeout();
+    _attemptTimeoutTimer = Timer(_connectAttemptTimeout, () {
+      if (_stage != VayzenStage.connected && !_userCancelled) {
+        _appendLog('Connection to ${target.ip} timed out after 14s.');
+        if (_canAutoFailover()) {
+          unawaited(_tryNextFailoverNode('Server timeout'));
+        } else {
+          unawaited(disconnect());
+          _errorMessage = 'Connection timed out. Tap Smart Connect to try another server.';
+          notifyListeners();
+        }
+      }
+    });
+  }
+
+  void _cancelAttemptTimeout() {
+    _attemptTimeoutTimer?.cancel();
+    _attemptTimeoutTimer = null;
   }
 
   void _startDurationTimer() {
@@ -241,6 +341,7 @@ class VpnProvider extends ChangeNotifier {
     try {
       final fetched = await _vpnGateService.fetchWorldwideServers();
       _publicServers = fetched;
+      _failedServerIds.clear();
       await _storageService.saveCachedServers(fetched);
 
       if (_selectedServer == null && allServers.isNotEmpty) {
@@ -284,6 +385,7 @@ class VpnProvider extends ChangeNotifier {
     }
 
     _selectedServer = server;
+    _preferredCountryCode = server.countryShort;
     _errorMessage = null;
     await _storageService.saveSelectedServerId(server.id);
     notifyListeners();
@@ -291,9 +393,9 @@ class VpnProvider extends ChangeNotifier {
     if (connectNow) {
       if (isConnected || isConnecting) {
         await disconnect();
-        await Future.delayed(const Duration(milliseconds: 500));
+        await Future.delayed(const Duration(milliseconds: 400));
       }
-      await connect(server: server);
+      await connect(server: server, allowFailover: !server.isCustom);
     }
   }
 
@@ -306,10 +408,12 @@ class VpnProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> connect({VpnServer? server}) async {
+  Future<void> connect({VpnServer? server, bool allowFailover = true}) async {
     if (_isBusy) return;
     _isBusy = true;
+    _userCancelled = false;
     _errorMessage = null;
+    _failoverAttempt = 1;
     notifyListeners();
 
     try {
@@ -333,21 +437,10 @@ class VpnProvider extends ChangeNotifier {
         return;
       }
 
-      final rawOvpn = target.decodedOvpnConfig;
-      if (rawOvpn.trim().isEmpty) {
-        _errorMessage = 'Invalid server configuration. Try another location.';
-        return;
-      }
+      _allowFailover = allowFailover && !target.isCustom;
+      _preferredCountryCode = server?.countryShort;
 
-      final normalizedOvpn = OvpnNormalizer.normalize(rawOvpn);
-      _appendLog('Connecting to ${target.countryLong} (${target.ip})...');
-
-      await _engine.connect(
-        config: normalizedOvpn,
-        name: 'VAYZEN - ${target.countryLong}',
-        username: target.username,
-        password: target.password,
-      );
+      await _startSingleAttempt(target);
     } catch (e) {
       _errorMessage = 'Failed to start VPN: $e';
       _appendLog('Connect exception: $e');
@@ -357,18 +450,57 @@ class VpnProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> _startSingleAttempt(VpnServer target) async {
+    final rawOvpn = target.decodedOvpnConfig;
+    if (rawOvpn.trim().isEmpty) {
+      if (_canAutoFailover()) {
+        await _tryNextFailoverNode('Empty profile');
+        return;
+      }
+      _errorMessage = 'Invalid server configuration. Try another location.';
+      return;
+    }
+
+    final normalizedOvpn = OvpnNormalizer.normalize(rawOvpn);
+    _appendLog('Connecting to ${target.countryLong} (${target.ip})...');
+    _startAttemptTimeout(target);
+
+    await _engine.connect(
+      config: normalizedOvpn,
+      name: 'VAYZEN - ${target.countryLong}',
+      username: target.username,
+      password: target.password,
+    );
+  }
+
   Future<void> connectToFastest() async {
     if (allServers.isEmpty) {
       await refreshServers();
     }
     if (allServers.isEmpty) return;
 
-    final sorted = [...allServers]
+    final available = allServers
+        .where((s) => !_failedServerIds.contains(s.id))
+        .toList();
+    final pool = available.isNotEmpty ? available : allServers;
+    final sorted = [...pool]
       ..sort((a, b) => b.qualityScore.compareTo(a.qualityScore));
-    await selectServer(sorted.first, connectNow: true);
+
+    _preferredCountryCode = null;
+    if (isConnected || isConnecting) {
+      await disconnect();
+      await Future.delayed(const Duration(milliseconds: 350));
+    }
+    _selectedServer = sorted.first;
+    await _storageService.saveSelectedServerId(sorted.first.id);
+    await connect(server: sorted.first, allowFailover: true);
   }
 
   Future<void> disconnect() async {
+    _userCancelled = true;
+    _allowFailover = false;
+    _failoverAttempt = 0;
+    _cancelAttemptTimeout();
     _isBusy = true;
     notifyListeners();
     try {
@@ -491,6 +623,7 @@ class VpnProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _cancelAttemptTimeout();
     _durationTimer?.cancel();
     _engine.dispose();
     super.dispose();

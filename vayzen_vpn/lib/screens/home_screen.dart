@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../providers/vpn_provider.dart';
 import '../theme/vayzen_theme.dart';
 import '../widgets/connect_orb.dart';
+import '../widgets/country_badge.dart';
 import '../widgets/ip_status_card.dart';
 import '../widgets/servers_panel.dart';
 import '../widgets/speed_stats_row.dart';
@@ -424,7 +425,11 @@ class _DashboardDeck extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Text(selected.flagEmoji, style: const TextStyle(fontSize: 22)),
+                  CountryBadge(
+                    countryCode: selected.countryShort,
+                    flagEmoji: selected.flagEmoji,
+                    size: 38,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(

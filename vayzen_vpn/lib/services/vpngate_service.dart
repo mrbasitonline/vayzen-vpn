@@ -89,8 +89,8 @@ class VpnGateService {
         numVpnSessions: numSessions,
         uptime: uptime,
         openVpnConfigBase64: configBase64,
-        username: 'vpn',
-        password: 'vpn',
+        username: '',
+        password: '',
         isPro: false,
         isCustom: false,
       );

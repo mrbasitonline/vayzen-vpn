@@ -105,14 +105,21 @@ class WindowsVpnEngine implements VpnEngineAdapter {
       } catch (_) {}
     }
 
-    // Remove auth-user-pass directives without arguments if we supply our own file
+    // Only supply --auth-user-pass if the .ovpn config asks for it OR custom
+    // credentials were explicitly provided. VPNGate /api/iphone/ profiles use
+    // embedded client certificates (<cert>/<key>) and can reject unexpected user/pass.
+    final configAsksForAuth = config
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .any((line) => line.trim().toLowerCase().startsWith('auth-user-pass'));
+
     final cleanedLines = config
         .replaceAll('\r\n', '\n')
         .split('\n')
         .where((line) => !line.trim().toLowerCase().startsWith('auth-user-pass'))
         .toList();
 
-    final hasUserPass = (username != null && username.isNotEmpty) ||
+    final hasExplicitUserPass = (username != null && username.isNotEmpty) ||
         (password != null && password.isNotEmpty);
 
     await ovpnFile.writeAsString('${cleanedLines.join('\n')}\n');
@@ -128,14 +135,20 @@ class WindowsVpnEngine implements VpnEngineAdapter {
       '--verb',
       '3',
       '--auth-nocache',
+      '--connect-retry',
+      '2',
+      '--connect-retry-max',
+      '2',
     ];
 
     if (hasWintun) {
       args.addAll(['--windows-driver', 'wintun']);
     }
 
-    if (hasUserPass) {
-      await authFile.writeAsString('${username ?? ''}\n${password ?? ''}\n');
+    if (configAsksForAuth || hasExplicitUserPass) {
+      final user = (username != null && username.isNotEmpty) ? username : 'vpn';
+      final pass = (password != null && password.isNotEmpty) ? password : 'vpn';
+      await authFile.writeAsString('$user\n$pass\n');
       args.addAll(['--auth-user-pass', authFile.path]);
     }
 

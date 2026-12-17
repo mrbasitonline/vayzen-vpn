@@ -76,11 +76,22 @@ class MobileVpnEngine implements VpnEngineAdapter {
       }
     }
 
+    final configAsksForAuth = config
+        .replaceAll('\r\n', '\n')
+        .split('\n')
+        .any((line) => line.trim().toLowerCase().startsWith('auth-user-pass'));
+    final hasExplicitUserPass = (username != null && username.isNotEmpty) ||
+        (password != null && password.isNotEmpty);
+
     await _engine.connect(
       config,
       name,
-      username: (username != null && username.isNotEmpty) ? username : null,
-      password: (password != null && password.isNotEmpty) ? password : null,
+      username: (configAsksForAuth || hasExplicitUserPass)
+          ? ((username != null && username.isNotEmpty) ? username : 'vpn')
+          : null,
+      password: (configAsksForAuth || hasExplicitUserPass)
+          ? ((password != null && password.isNotEmpty) ? password : 'vpn')
+          : null,
       bypassPackages: const [],
       certIsRequired: false,
     );

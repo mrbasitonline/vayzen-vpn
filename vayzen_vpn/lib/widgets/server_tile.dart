@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/vpn_server.dart';
 import '../theme/vayzen_theme.dart';
+import 'country_badge.dart';
 
 class ServerTile extends StatelessWidget {
   final VpnServer server;
@@ -54,18 +55,10 @@ class ServerTile extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Container(
-              width: 44,
-              height: 44,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: VayzenTheme.bgElevated,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                server.flagEmoji,
-                style: const TextStyle(fontSize: 22),
-              ),
+            CountryBadge(
+              countryCode: server.countryShort,
+              flagEmoji: server.flagEmoji,
+              size: 44,
             ),
             const SizedBox(width: 12),
             Expanded(
